@@ -3,7 +3,11 @@
 import pytest
 
 from app.pipeline.pdf_text import TextLine
-from app.pipeline.text_cleanup import join_broken_lines, remove_page_furniture
+from app.pipeline.text_cleanup import (
+    compose_latex_accents,
+    join_broken_lines,
+    remove_page_furniture,
+)
 
 
 def lines(*texts: str, page: int = 1) -> list[TextLine]:
@@ -93,6 +97,21 @@ def test_une_las_lineas_cortadas(previous: str, current: str, expected: str) -> 
             "7.1. Modelo entidad-relación de la base de datos",
             id="DOI seguido de un subtítulo numerado",
         ),
+        pytest.param(
+            "Congreso de Ciencia de Datos, 55-61. https://doi.org/10.1234/ccd.2024.00016",
+            "tablero. (s. f.). Guía oficial del método de tableros. Universidad Andina.",
+            id="DOI seguido de una referencia que empieza con minúscula",
+        ),
+        pytest.param(
+            "Revista Andina, 3(2), 108-126. https://doi.org/10.1234/ra.v3i2.1187",
+            "vectordb. (2026). Vectordb/vectordb [C]. https://example.org/vectordb",
+            id="DOI seguido de un programa citado en minúscula",
+        ),
+        pytest.param(
+            "Revista de Ciencia, 4(1), 10-20",
+            "vectordb. (2026). Vectordb/vectordb [C]. https://example.org/vectordb",
+            id="línea sin punto final seguida de una referencia en minúscula",
+        ),
     ],
 )
 def test_no_une_lineas_independientes(previous: str, current: str) -> None:
@@ -167,3 +186,26 @@ def test_un_numero_en_medio_de_la_pagina_no_se_quita() -> None:
     page = lines("Primera línea.", "Segunda línea.", "45", "Cuarta línea.", "Quinta línea.")
 
     assert texts(remove_page_furniture([page])[0]) == texts(page)
+
+
+# Caso real (datos cambiados): un PDF hecho con LaTeX trae cada tilde como un carácter
+# aparte, antes de la letra, y la cedilla antes o después.
+LATEX_LINES = (
+    "[1] Jos´e Pe˜na, Luc´ıa Ib´a˜nez y Ay¸se ¨Ozkan. Evaluaci´on de m´etodos. Ingenier´ıa, 2022.",
+    "[2] S¸ule G¨uler y Fran¸cois Mu¸s. Gesti´on del mantenimiento el´ectrico, 2024.",
+)
+
+
+def test_junta_las_tildes_sueltas_de_un_pdf_hecho_con_latex() -> None:
+    result = compose_latex_accents([lines(*LATEX_LINES)])
+
+    assert texts(result[0]) == [
+        "[1] José Peña, Lucía Ibáñez y Ayşe Özkan. Evaluación de métodos. Ingeniería, 2022.",
+        "[2] Şule Güler y François Muş. Gestión del mantenimiento eléctrico, 2024.",
+    ]
+
+
+def test_una_tilde_suelta_en_un_pdf_de_word_se_deja_como_esta() -> None:
+    page = lines("[1] M. O´Neill, Redes neuronales, Rev. Andina, 2021.")
+
+    assert compose_latex_accents([page]) == [page]

@@ -64,6 +64,9 @@ SAME_X0 = 1.0
 COLUMN_GAP = 150.0
 # Una referencia rara vez pasa de este largo: más suele ser dos unidas.
 MAX_ENTRY_CHARS = 900
+# Líneas siguientes en las que se busca el año de una lista de autores larga: APA
+# lista hasta 20 autores, que ocupan tres o cuatro renglones.
+MAX_AUTHOR_LINES = 3
 
 # El sistema no pudo confirmar la separación: el motivo puede ser la escritura de
 # la lista o la lectura del PDF, así que el mensaje no culpa al estudiante.
@@ -165,7 +168,7 @@ def _groups(lines: list[TextLine]) -> list[list[TextLine]]:
     layout = _layout(lines, indents)
     groups: list[list[TextLine]] = []
     for index, line in enumerate(lines):
-        following = lines[index + 1].text if index + 1 < len(lines) else None
+        following = [later.text for later in lines[index + 1 : index + 1 + MAX_AUTHOR_LINES]]
         if not groups or _starts_entry(
             line, lines[index - 1].text, following, indents[index], layout
         ):
@@ -246,7 +249,7 @@ def _looks_like_start(text: str) -> bool:
 
 
 def _starts_entry(
-    line: TextLine, previous: str, following: str | None, indent: float, layout: Layout
+    line: TextLine, previous: str, following: list[str], indent: float, layout: Layout
 ) -> bool:
     if IEEE_START.match(line.text):
         return True
@@ -260,10 +263,12 @@ def _starts_entry(
             return False
     if OPEN_ENDING.search(previous) or _open_author_list(previous):
         return False
-    # Una lista de autores larga deja el año en la línea siguiente.
+    # Una lista de autores larga deja el año en una de las líneas siguientes.
     text = line.text
-    if following and (OPEN_ENDING.search(text) or _open_author_list(text)):
-        text = _join(text, following)
+    for later in following:
+        if not (OPEN_ENDING.search(text) or _open_author_list(text)):
+            break
+        text = _join(text, later)
     return bool(AUTHOR_YEAR_START.match(text))
 
 

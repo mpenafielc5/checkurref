@@ -126,14 +126,11 @@ def _from_csl(item: dict[str, Any]) -> ExtractedFields:
     """Traduce una entrada CSL de AnyStyle. Cada campo llega como lista de textos."""
     date = _first(item, "date")
     year = YEAR.search(date) if date else None
+    people = [person for person in item.get("author") or [] if isinstance(person, dict)]
     return ExtractedFields(
         authors=tuple(
-            Author(
-                family=str(person.get("family") or person.get("literal") or "").strip(),
-                given=str(person.get("given") or "").strip(),
-            )
-            for person in item.get("author") or []
-            if isinstance(person, dict)
+            _author(person, in_list=position == 0 and len(people) > 1)
+            for position, person in enumerate(people)
         ),
         year=int(year.group()) if year else None,
         title=_first(item, "title"),
@@ -144,6 +141,30 @@ def _from_csl(item: dict[str, Any]) -> ExtractedFields:
         pages=_first(item, "pages"),
         doi=_first(item, "doi"),
     )
+
+
+# Punto que AnyStyle agrega tras cada mayúscula de una sigla: "O.N.A.",
+# "I.S.O./I.E.C.", "PageWriter-M.S.F.T.".
+ACRONYM_DOT = re.compile(r"(?<=[A-ZÁÉÍÓÚÑ])\.(?=[A-ZÁÉÍÓÚÑ/-]|$)")
+
+
+def _author(person: dict[str, Any], in_list: bool) -> Author:
+    """Autor de la entrada CSL.
+
+    Un primer autor con solo el nombre de pila, seguido de otros autores, es un nombre
+    de una sola palabra ("Wulan y A. Vera"): se guarda como apellido para que cuente
+    al comparar con el registro. Si es el único autor, suele ser una organización
+    ("O.N.A.") cuya obra el registro atribuye a las personas que la escribieron: se
+    deja como estaba, para no confundirla con otra obra. Más adelante en la lista
+    tampoco se cambia: suele ser una palabra del título ("Rivas, Redes.") o el resto
+    de otro autor ("R.").
+    """
+    family = str(person.get("family") or person.get("literal") or "").strip()
+    given = str(person.get("given") or "").strip()
+    name = ACRONYM_DOT.sub("", given)
+    if family or not in_list or len(name) <= 1:
+        return Author(family=family, given=given)
+    return Author(family=name, given="")
 
 
 def _first(item: dict[str, Any], key: str) -> str | None:

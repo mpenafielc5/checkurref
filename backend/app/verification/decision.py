@@ -380,9 +380,40 @@ LABELED_ARTICLE = re.compile(rf"\b{ARTICLE_LABEL}(\w+)", re.IGNORECASE)
 VOLUME_AND_ARTICLE = re.compile(rf"^(\w+),?\s*{ARTICLE_LABEL}(\w+)$", re.IGNORECASE)
 # Preprint de arXiv: su número empieza con el año y el mes del envío (2405 = mayo de 2024).
 ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(\d{2})(\d{2})\.", re.IGNORECASE)
+# Edición escrita en palabras, como la copian los gestores de referencias:
+# "(Fourth edition)", "(Segunda edición)".
+EDITION_WORDS = {
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+    "sixth": 6,
+    "seventh": 7,
+    "eighth": 8,
+    "ninth": 9,
+    "tenth": 10,
+    "segunda": 2,
+    "tercera": 3,
+    "cuarta": 4,
+    "quinta": 5,
+    "sexta": 6,
+    "septima": 7,
+    "séptima": 7,
+    "octava": 8,
+    "novena": 9,
+    "decima": 10,
+    "décima": 10,
+}
+WORD_EDITION = re.compile(
+    rf"\b({'|'.join(EDITION_WORDS)})\s+(?:ed\.|edici[oó]n\b|edition\b)", re.IGNORECASE
+)
 # Edición posterior a la primera, como la escribe APA: "(4.ª ed.)", "(2nd ed.)", "(3a ed.)".
 LATER_EDITION = re.compile(
     r"\(\s*([2-9]|\d{2})\s*(?:\.?\s*[ªºa°]|nd|rd|th|st)?\.?\s*(?:ed\.?|edici[oó]n|edition)\s*\)"
+    # O en palabras: "(Fourth edition)".
+    rf"|\(\s*(?:{'|'.join(EDITION_WORDS)})\s+(?:ed\.?|edici[oó]n|edition)\s*\)"
+    # O como la escribe IEEE, sin paréntesis y después de una coma: "Título, 7th ed.".
+    r"|,\s*([2-9]|\d{2})\s*(?:\.?\s*[ªºa°]|nd|rd|th|st)\.?\s*(?:ed\.|edici[oó]n|edition)"
     # O una versión numerada de una guía: "Guía de la ingeniería, versión 4.0".
     r"|\bversi[oó]n\s*(?:[2-9]|\d{2})(?:\.\d+)?\b",
     re.IGNORECASE,
@@ -469,9 +500,11 @@ def different_edition(text: str, record: SourceRecord) -> bool:
 
 def _edition_number(text: str) -> int | None:
     match = EDITION_NUMBER.search(text)
-    if not match:
-        return None
-    return int(next(group for group in match.groups() if group))
+    if match:
+        return int(next(group for group in match.groups() if group))
+    if word := WORD_EDITION.search(text):
+        return EDITION_WORDS[word.group(1).lower()]
+    return None
 
 
 def article_number_as_pages(fields: ExtractedFields, record: SourceRecord) -> ExtractedFields:
@@ -904,9 +937,15 @@ UNCOVERED_WORK = re.compile(
     r"\b(tesis|tesina|trabajo de (titulacion|grado|fin de (grado|master))|ley|reglamento|"
     r"decreto|constitucion de la republica|registro oficial|acuerdo ministerial|codigo organico)\b"
 )
-# Norma técnica citada con su organismo como autor: "ISO/IEC. (2023). ISO/IEC 25010...".
-STANDARD_BODY = re.compile(r"^(?:iso|iec|ieee std|inen|une|astm|ansi|nist sp)\b[\s/.,]")
+# Norma técnica citada con su organismo como autor: "ISO/IEC. (2023). ISO/IEC 25010...",
+# también con el nombre completo: "International Organization for Standardization. (2018)".
+STANDARD_BODY = re.compile(
+    r"^(?:iso|iec|ieee std|inen|une|astm|ansi|nist sp|bsi|bs en"
+    r"|(?:the )?international organization for standardization"
+    r"|international electrotechnical commission|asociacion espanola de normalizacion)\b[\s/.,]"
+)
 URL = re.compile(r"https?://|www\.")
+IEEE_PREFIX = re.compile(r"^\s*\[\d{1,3}\]\s*")
 # Nota entre paréntesis al final del título, cerrada o no: "(Informe n.° 12)", "(3.ª ed.)".
 TITLE_NOTE = re.compile(r"\s*\([^()]*\)?[\s.]*$")
 
@@ -915,7 +954,9 @@ def is_uncovered_work(text: str, fields: ExtractedFields) -> bool:
     """Tipo de obra que Crossref y OpenAlex casi nunca registran: tesis, normas
     legales o páginas web (con URL, sin DOI ni datos de revista)."""
     plain = _strip_accents(text).lower()
-    if UNCOVERED_WORK.search(plain) or STANDARD_BODY.match(plain):
+    # En IEEE la referencia empieza con su número: "[14] BSI Standards Publication...".
+    without_number = IEEE_PREFIX.sub("", plain)
+    if UNCOVERED_WORK.search(plain) or STANDARD_BODY.match(without_number):
         return True
     is_web_page = URL.search(plain) and "doi.org" not in plain and not fields.doi
     return bool(is_web_page and not (fields.volume or fields.pages))
@@ -937,7 +978,7 @@ def _normalize(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", latin).split())
 
 
-# Transliteración simple del griego y del cirílico. OpenAlex da a veces el nombre del
+# Transliteración simple del griego, del cirílico y de la ß. OpenAlex da a veces el nombre del
 # autor en su alfabeto ("Νίκος Παπάς") y el estudiante lo cita en latino
 # ("Papas, N."): sin ella, el mismo autor parecía otro. La comparación es difusa,
 # así que basta una correspondencia letra por letra.
@@ -959,6 +1000,9 @@ TO_LATIN = str.maketrans(
         "є": "ye",
         "ъ": "",
         "ь": "",
+        # La ß alemana se escribe "ss" fuera del alemán: "Weiß" y "Weiss" son el
+        # mismo autor (caso real, datos cambiados).
+        "ß": "ss",
     }
 )
 
