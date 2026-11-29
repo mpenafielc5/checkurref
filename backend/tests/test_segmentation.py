@@ -95,6 +95,23 @@ def test_lista_de_autores_partida_no_empieza_otra_referencia() -> None:
     ]
 
 
+def test_sin_sangria_el_anio_de_una_lista_larga_puede_estar_tres_lineas_abajo() -> None:
+    lines = [
+        line("Rivas, L., Mora, P., & Vera, R. (2021). Arquitectura de software en la práctica."),
+        line("Editorial Andina Profesional."),
+        line("Bravo, K., Benítez, M., van Dijk, A., Cordero, A., Cuenca, W., Flores, M.,"),
+        line("Guzmán, J., Herrera, J., Haro, A., Jaramillo, R., Kuffó, J., Morán, B.,"),
+        line("Mejía, S., Salas, K., Suárez, J., & Toala, D. (2001). Manifiesto de trabajo"),
+        line("ágil en equipo. https://manifiesto.example.org/"),
+    ]
+
+    result = texts(lines)
+
+    assert len(result) == 2
+    assert result[0].endswith("Editorial Andina Profesional.")
+    assert result[1].startswith("Bravo, K.") and result[1].endswith("example.org/")
+
+
 def test_sangria_de_primera_linea_no_se_confunde_con_la_francesa() -> None:
     lines = [
         line(APA_1, HANGING),

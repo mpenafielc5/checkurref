@@ -107,6 +107,36 @@ def test_la_seccion_termina_en_los_anexos() -> None:
 
 
 @pytest.mark.parametrize(
+    "end",
+    [
+        pytest.param(
+            "Apéndice A: resultados de la encuesta aplicada a los usuarios", id="título largo"
+        ),
+        pytest.param(".1. Anexos", id="numeración de LaTeX sin la letra"),
+        pytest.param("A.1. Anexos", id="numeración de LaTeX con la letra"),
+        pytest.param("CAPÍTULO A", id="capítulo del apéndice"),
+    ],
+)
+def test_la_seccion_termina_en_anexos_con_titulo_largo_o_numerado(end: str) -> None:
+    # Casos reales de tesis IEEE: el apéndice tiene un título largo o la numeración de
+    # LaTeX ("A.1.") pierde la letra al leer el PDF.
+    document = [line("Referencias"), line(REF_1), line(end), line("Tabla 5")]
+
+    assert texts(find_reference_section(document).lines) == [REF_1]
+
+
+@pytest.mark.parametrize(
+    "inside", ["Anexo técnico del informe anual.", "Capítulo 2, pp. 4-9, Editorial Andina."]
+)
+def test_una_referencia_que_menciona_un_anexo_o_capitulo_no_cierra_la_seccion(
+    inside: str,
+) -> None:
+    document = [line("Referencias"), line(REF_1), line(inside), line(REF_2)]
+
+    assert texts(find_reference_section(document).lines) == [REF_1, inside, REF_2]
+
+
+@pytest.mark.parametrize(
     "document",
     [
         pytest.param([line("Introducción."), line("Conclusiones.")], id="sin título"),

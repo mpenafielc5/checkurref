@@ -330,6 +330,11 @@ def test_autor_en_alfabeto_griego_o_cirilico_es_el_mismo_que_en_latino(
     assert not same_person(Author("Vera", "N."), Author(official), THRESHOLDS)
 
 
+def test_la_s_alemana_es_la_misma_que_ss() -> None:
+    # Caso real (datos cambiados): la referencia cita "Weiß" y el registro trae "Weiss".
+    assert same_person(Author("Weiß", "K."), Author("Weiss", "Klara"), THRESHOLDS)
+
+
 def test_apellido_hecho_solo_de_particulas_se_compara_entero() -> None:
     # Caso real: un apellido como "Da Do", en el que las dos palabras son partículas.
     assert same_person(Author("Da Do", "A. L."), Author("Da Do", "Ana Lucía"), THRESHOLDS)
@@ -395,6 +400,28 @@ def test_edicion_posterior_de_un_libro_que_la_fuente_no_registra() -> None:
     # Sin la edición en la referencia, el año distinto es una discrepancia.
     plain = text.replace(" (4.ª ed.)", "")
     assert decide(plain, fields, by_search(book), FakeNli()).verdict is Verdict.DISCREPANCY
+
+
+@pytest.mark.parametrize("edition", ["(Fourth edition)", "(Cuarta edición)"])
+def test_edicion_posterior_escrita_en_palabras(edition: str) -> None:
+    # Caso real: los gestores de referencias copian la edición en palabras.
+    text = f"Rivas, L. y Mora, R. (2021). Arquitectura de software {edition}. Editorial Andina."
+    fields = ExtractedFields(
+        authors=(Author("Rivas", "L."), Author("Mora", "R.")),
+        year=2021,
+        title="Arquitectura de software",
+        publisher="Editorial Andina",
+    )
+    book = SourceRecord(
+        source=Source.OPENALEX,
+        doi=None,
+        title="Arquitectura de software",
+        authors=(Author("Luis Rivas"), Author("Rosa Mora")),
+        year=1997,
+        work_type="book",
+    )
+
+    assert decide(text, fields, by_search(book), FakeNli()).verdict is Verdict.VERIFIED
 
 
 def test_version_posterior_de_una_guia_que_la_fuente_no_registra() -> None:
@@ -494,6 +521,31 @@ def test_norma_tecnica_que_no_esta_en_las_fuentes_no_es_verificable() -> None:
 
     assert decide(text, fields, by_search(), FakeNli()).verdict is Verdict.NOT_VERIFIABLE
     assert not is_uncovered_work("Isola, M. (2020). Redes. Revista Andina, 8, 1-2.", fields)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Datos cambiados: el organismo es real (lo reconoce la regla); la norma no.
+        "International Organization for Standardization. (2018). Ingeniería de "
+        "sistemas — Requisitos de prueba (ISO Standard No. 99901:2018).",
+        "International Organization for Standardization, International Electrotechnical "
+        "Commission, & Instituto Andino de Normas. (2021). Ingeniería de sistemas — "
+        "Parte 2 (ISO/IEC Standard No. 99902-2:2021).",
+        "The International Organization for Standardization, «ISO/IEC 99903:2023», "
+        "Ingeniería de sistemas. [En línea]. Disponible en: https://ejemplo.com/iso",
+        "Asociación Española de Normalización, «UNE-EN ISO/IEC 99904», Ingeniería de "
+        "sistemas, UNE, 2021.",
+        # En IEEE, con su número delante.
+        "[14] BSI Standards Publication, BS EN ISO 99905:2011 Ingeniería de sistemas. "
+        "Londres: BSI, 2011.",
+    ],
+)
+def test_norma_con_el_nombre_completo_del_organismo_no_es_verificable(text: str) -> None:
+    fields = ExtractedFields(title="Ingeniería de sistemas")
+
+    assert is_uncovered_work(text, fields)
+    assert decide(text, fields, by_search(), FakeNli()).verdict is Verdict.NOT_VERIFIABLE
 
 
 def test_autor_institucional() -> None:

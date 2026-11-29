@@ -4,15 +4,20 @@
    un salto de página se cuelan en medio de una referencia.
 2. Une las líneas cortadas: palabras partidas con guion, DOI y URL partidos y
    frases que continúan en minúscula en la línea siguiente.
+3. En un PDF hecho con LaTeX, junta cada tilde suelta con su letra ("Jos´e" ->
+   "José"), para que el extractor y la búsqueda lean el nombre completo.
 
 Una referencia nueva empieza con mayúscula (APA) o con [n] (IEEE), así que las
-reglas de unión nunca juntan dos referencias distintas.
+reglas de unión nunca juntan dos referencias distintas. La excepción es un autor
+escrito en minúscula ("tablero. (s. f.)"): su año entre paréntesis lo delata.
 """
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import replace
 
+from app.pipeline.patterns import YEAR_IN_PARENS
 from app.pipeline.pdf_text import TextLine
 
 # Líneas del borde superior e inferior de cada página que se revisan.
@@ -29,6 +34,49 @@ URL_CONTINUATION_CHARS = set("/._-=?&%#~")
 # Título numerado ("7. Anexos", "8.1 Apéndice"): empieza con cifra, pero no continúa
 # el DOI o la URL de la línea anterior.
 NUMBERED_HEADING = re.compile(r"^\d+(\.\d+)*[.)]?\s+[A-ZÁÉÍÓÚÑ]")
+# Referencia que empieza con minúscula, con su año a continuación: "tablero. (s. f.)",
+# "vectordb. (2026)". Un DOI o una URL nunca siguen con espacio y año entre paréntesis.
+LOWERCASE_ENTRY = re.compile(rf"^\S+\.\s{YEAR_IN_PARENS}")
+
+# LaTeX escribe la tilde como un carácter aparte, antes de la letra ("Regulaci´on",
+# "Ib´a˜nez", "¨Ozkan") y la cedilla antes o después ("Fran¸cois", "S¸"); la í, sin punto
+# ("´ı"). Cada signo se convierte en su acento combinable y se junta con la letra.
+LATEX_MARKS = {"´": "́", "`": "̀", "¨": "̈", "˜": "̃", "ˆ": "̂"}
+MARK_BEFORE_LETTER = re.compile(rf"([{''.join(LATEX_MARKS)}])\s?([^\W\d_])")
+# La cedilla solo va con c, s o t; puede quedar antes ("Fran¸cois") o después ("S¸ule").
+CEDILLA = "¸"
+CEDILLA_BEFORE = re.compile(rf"{CEDILLA}([cCsStT])")
+CEDILLA_AFTER = re.compile(rf"([cCsStT]){CEDILLA}")
+# Desde cuántas tildes sueltas el PDF se toma como hecho con LaTeX: un documento de
+# Word casi nunca trae una ("O´Brien" escrito con la tilde en lugar del apóstrofo).
+MIN_LATEX_MARKS = 5
+
+
+def compose_latex_accents(pages: list[list[TextLine]]) -> list[list[TextLine]]:
+    """Junta las tildes sueltas de un PDF hecho con LaTeX con su letra ("Jos´e" -> "José").
+
+    Solo si el documento trae varias: en un PDF de Word, una tilde suelta suele estar
+    en lugar de un apóstrofo y se deja como está.
+    """
+    marks = sum(
+        len(MARK_BEFORE_LETTER.findall(line.text)) + line.text.count(CEDILLA)
+        for lines in pages
+        for line in lines
+    )
+    if marks < MIN_LATEX_MARKS:
+        return pages
+    return [[replace(line, text=_compose(line.text)) for line in lines] for lines in pages]
+
+
+def _compose(text: str) -> str:
+    def before(match: re.Match[str]) -> str:
+        mark, letter = match.groups()
+        return ("i" if letter == "ı" else letter) + LATEX_MARKS[mark]
+
+    text = CEDILLA_BEFORE.sub(lambda match: match.group(1) + "̧", text)
+    text = MARK_BEFORE_LETTER.sub(before, text)
+    text = CEDILLA_AFTER.sub(lambda match: match.group(1) + "̧", text)
+    return unicodedata.normalize("NFC", text)
 
 
 def remove_page_furniture(pages: list[list[TextLine]]) -> list[list[TextLine]]:
@@ -78,7 +126,7 @@ def _merge(previous: str, current: str) -> str | None:
     if URL_OR_DOI.search(last_token) and _looks_like_url_continuation(current):
         return previous + current
 
-    if not previous.endswith(".") and first.islower():
+    if not previous.endswith(".") and first.islower() and not LOWERCASE_ENTRY.match(current):
         return f"{previous} {current}"
     return None
 
@@ -87,7 +135,7 @@ def _looks_like_url_continuation(text: str) -> bool:
     # Se mira solo el primer carácter: una referencia nueva empieza con mayúscula
     # o con [n], aunque su primer apellido lleve guion (Delgado-Quirós).
     first = text[0]
-    if NUMBERED_HEADING.match(text):
+    if NUMBERED_HEADING.match(text) or LOWERCASE_ENTRY.match(text):
         return False
     return first.islower() or first.isdigit() or first in URL_CONTINUATION_CHARS
 

@@ -1,6 +1,11 @@
 """Los editores de un libro no cuentan como autores de su capítulo."""
 
-from app.extraction.base import Author, ExtractedFields, close_title_parenthesis
+from app.extraction.base import (
+    Author,
+    ExtractedFields,
+    close_title_parenthesis,
+    title_after_corporate_author,
+)
 from app.extraction.editors import drop_editors
 
 CHAPTER = (
@@ -66,3 +71,30 @@ def test_no_agrega_un_cierre_que_la_referencia_no_trae() -> None:
     fields = ExtractedFields(title="Redes (una revisión")
 
     assert close_title_parenthesis("Pérez, M. (2020). Redes (una revisión. Ed.", fields) is fields
+
+
+# Caso real (datos cambiados): el extractor dejó sin autores y tomó al organismo como
+# título; el título verdadero y su número de informe quedaron como contenedor.
+CORPORATE = (
+    "Instituto Nacional de Normas. (2024). Marco de ciberseguridad 2.0 (INN CSWP 29; "
+    "p. INN CSWP 29). Instituto Nacional de Normas. https://doi.org/10.1234/inn.cswp.29"
+)
+
+
+def test_toma_el_titulo_que_sigue_al_anio_si_el_titulo_es_el_autor_institucional() -> None:
+    fields = ExtractedFields(
+        title="Instituto Nacional de Normas", container="2.0 (INN CSWP 29", year=2024
+    )
+
+    fixed = title_after_corporate_author(CORPORATE, fields)
+
+    assert fixed.title == "Marco de ciberseguridad 2.0 (INN CSWP 29; p. INN CSWP 29)"
+    assert fixed.container is None
+
+
+def test_no_cambia_un_titulo_que_no_es_el_autor() -> None:
+    reference = "Pérez, M. (2020). Redes neuronales. Revista Andina, 8(1), 10-25."
+    fields = ExtractedFields(title="Redes neuronales", container="Revista Andina")
+
+    assert title_after_corporate_author(reference, fields) is fields
+    assert title_after_corporate_author(CORPORATE, ExtractedFields()) == ExtractedFields()

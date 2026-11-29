@@ -6,7 +6,11 @@ from dataclasses import dataclass
 
 from app.pipeline.errors import ReferencesNotFoundError
 from app.pipeline.pdf_text import TextLine, extract_pages
-from app.pipeline.text_cleanup import join_broken_lines, remove_page_furniture
+from app.pipeline.text_cleanup import (
+    compose_latex_accents,
+    join_broken_lines,
+    remove_page_furniture,
+)
 
 HEADINGS = {
     "referencias",
@@ -22,8 +26,16 @@ HEADINGS = {
     "bibliography",
 }
 SECTION_END_PREFIXES = ("anexo", "apendice", "appendix", "annex")
-# Numeración que puede preceder al título: "7.", "6.-", "VII.", "5.2", "Capítulo 6".
-NUMBERING = re.compile(r"^((capitulo|chapter)\s+)?(\d+(\.\d+)*|[ivxlc]+)[.)\-:]*\s+")
+# Título de un anexo con su letra o número y dos puntos, aunque sea largo:
+# "Apéndice A: resultados de la encuesta aplicada a los usuarios".
+LABELED_SECTION_END = re.compile(r"^(anexo|apendice|appendix|annex)\s+([a-z]|\d+|[ivxlc]+)\s*:")
+# Un capítulo nuevo después de la lista, solo con su letra o número: "CAPÍTULO A" (el
+# apéndice de una tesis en LaTeX). Se exige la línea completa: "Capítulo 2, pp. 4-9"
+# dentro de una referencia no la cierra.
+CHAPTER_ONLY = re.compile(r"^(capitulo|chapter)\s+([a-z]|\d+|[ivxlc]+)$")
+# Numeración que puede preceder al título: "7.", "6.-", "VII.", "5.2", "Capítulo 6",
+# también la de un anexo en LaTeX, que pierde la letra al leerse: "A.1." o ".1.".
+NUMBERING = re.compile(r"^((capitulo|chapter)\s+)?([a-z]?\.?\d+(\.\d+)*|[ivxlc]+)[.)\-:]*\s+")
 # LaTeX escribe la tilde como un carácter aparte y la í sin punto: "Bibliograf´ıa".
 LATEX_ACCENTS = str.maketrans({"´": "", "`": "", "¨": "", "˜": "", "ı": "i"})
 
@@ -37,7 +49,7 @@ class ReferenceSection:
 
 def extract_reference_section(pdf_bytes: bytes) -> ReferenceSection:
     """Lee el PDF, limpia el texto y devuelve solo la sección de referencias."""
-    pages = remove_page_furniture(extract_pages(pdf_bytes))
+    pages = compose_latex_accents(remove_page_furniture(extract_pages(pdf_bytes)))
     return find_reference_section(join_broken_lines([line for page in pages for line in page]))
 
 
@@ -97,4 +109,6 @@ def _is_heading(text: str) -> bool:
 
 def _is_section_end(text: str) -> bool:
     normalized = _normalize(text)
+    if LABELED_SECTION_END.match(normalized) or CHAPTER_ONLY.match(normalized):
+        return True
     return len(normalized.split()) <= 4 and normalized.startswith(SECTION_END_PREFIXES)
